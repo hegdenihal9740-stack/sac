@@ -1,0 +1,13 @@
+{
+  "name": "sac-appthon-combined",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "npm --prefix sac-events-hub-main run dev",
+    "install:all": "npm --prefix sac-events-hub-main install && npm --prefix appthon-main-local/appthon-main install",
+    "build:apps": "npm --prefix sac-events-hub-main run build && npm --prefix appthon-main-local/appthon-main run build",
+    "build": "npm --prefix sac-events-hub-main run build && npm --prefix appthon-main-local/appthon-main run build:static && npm run export:static",
+    "export:static": "node sac-events-hub-main/export-static.mjs",
+    "start": "node sac-events-hub-main/combined-server.mjs"
+  }
+}

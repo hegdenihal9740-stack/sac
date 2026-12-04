@@ -11,7 +11,7 @@ const hmrClientPort =
   Number.isInteger(requestedHmrPort) && requestedHmrPort > 0 ? requestedHmrPort : undefined;
 
 export default defineConfig(({ command }) => ({
-  base: command === "serve" ? "/appthon/" : "/",
+  base: "/appthon/",
   plugins: [
     tailwindcss(),
     tsconfigPaths({ projects: ["./tsconfig.json"] }),

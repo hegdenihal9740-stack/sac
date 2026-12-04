@@ -20,6 +20,12 @@ function sac_event_slug_exists(string $slug): bool
     return false;
 }
 
+function sac_register_event_reference(string $slug): void
+{
+    $stmt = api_db()->prepare('INSERT IGNORE INTO sac_event_references (event_slug) VALUES (?)');
+    $stmt->execute([$slug]);
+}
+
 function sac_listing_images(array $ids): array
 {
     if (!$ids) {
@@ -234,28 +240,40 @@ function sac_save_event_listing(array $user, array $body): array
             }
         }
     }
-    if (!$existing) {
-        $role = $db->prepare('INSERT IGNORE INTO user_roles (user_id, role) VALUES (?, ?)');
-        $role->execute([$user['id'], 'organizer']);
-        $stmt = $db->prepare(
-            'INSERT INTO event_listings (id, owner_user_id, status, paid, values_json, image_media_ids_json) VALUES (?, ?, ?, ?, ?, ?)'
-        );
-        $stmt->execute([$id, $user['id'], $status, $paid ? 1 : 0, json_encode($values, JSON_UNESCAPED_SLASHES), json_encode($imageIds)]);
-    } else {
-        $stmt = $db->prepare(
-            "UPDATE event_listings SET status = ?, paid = ?, values_json = ?, image_media_ids_json = ?, " .
-            "published_snapshot_json = ?, review_note = '' " .
-            "WHERE id = ? AND owner_user_id = ?"
-        );
-        $stmt->execute([
-            $status,
-            $paid ? 1 : 0,
-            json_encode($values, JSON_UNESCAPED_SLASHES),
-            json_encode($imageIds),
-            $publishedSnapshot,
-            $id,
-            $user['id'],
-        ]);
+    $db->beginTransaction();
+    try {
+        if (!$existing) {
+            $role = $db->prepare('INSERT IGNORE INTO user_roles (user_id, role) VALUES (?, ?)');
+            $role->execute([$user['id'], 'organizer']);
+            $stmt = $db->prepare(
+                'INSERT INTO event_listings (id, owner_user_id, status, paid, values_json, image_media_ids_json) VALUES (?, ?, ?, ?, ?, ?)'
+            );
+            $stmt->execute([$id, $user['id'], $status, $paid ? 1 : 0, json_encode($values, JSON_UNESCAPED_SLASHES), json_encode($imageIds)]);
+        } else {
+            $stmt = $db->prepare(
+                "UPDATE event_listings SET status = ?, paid = ?, values_json = ?, image_media_ids_json = ?, " .
+                "published_snapshot_json = ?, review_note = '' " .
+                "WHERE id = ? AND owner_user_id = ?"
+            );
+            $stmt->execute([
+                $status,
+                $paid ? 1 : 0,
+                json_encode($values, JSON_UNESCAPED_SLASHES),
+                json_encode($imageIds),
+                $publishedSnapshot,
+                $id,
+                $user['id'],
+            ]);
+        }
+        if ($status === 'published') {
+            sac_register_event_reference('submitted-' . $id);
+        }
+        $db->commit();
+    } catch (Throwable $error) {
+        if ($db->inTransaction()) {
+            $db->rollBack();
+        }
+        throw $error;
     }
     $read = $db->prepare('SELECT * FROM event_listings WHERE id = ?');
     $read->execute([$id]);
@@ -343,14 +361,26 @@ function sac_dispatch(string $method, string $path): array|null
         } else {
             $update = $db->prepare('UPDATE event_listings SET status = ?, review_note = ? WHERE id = ?');
         }
-        $update->execute([$status, $status === 'needs_changes' ? $reviewNote : '', $matches[1]]);
-        $values = api_decode($listing['values_json']);
-        api_audit($user, 'sac.event.' . $status, 'event_listing', $matches[1], [
-            'eventName' => $values['eventName'] ?? 'Untitled event',
-            'from' => $listing['status'],
-            'to' => $status,
-            'reviewNote' => $status === 'needs_changes' ? $reviewNote : '',
-        ]);
+        $db->beginTransaction();
+        try {
+            $update->execute([$status, $status === 'needs_changes' ? $reviewNote : '', $matches[1]]);
+            if ($status === 'published') {
+                sac_register_event_reference('submitted-' . $matches[1]);
+            }
+            $values = api_decode($listing['values_json']);
+            api_audit($user, 'sac.event.' . $status, 'event_listing', $matches[1], [
+                'eventName' => $values['eventName'] ?? 'Untitled event',
+                'from' => $listing['status'],
+                'to' => $status,
+                'reviewNote' => $status === 'needs_changes' ? $reviewNote : '',
+            ]);
+            $db->commit();
+        } catch (Throwable $error) {
+            if ($db->inTransaction()) {
+                $db->rollBack();
+            }
+            throw $error;
+        }
         return ['ok' => true, 'status' => $status];
     }
 
@@ -467,6 +497,8 @@ function sac_dispatch(string $method, string $path): array|null
             $saved->execute(['submitted-' . $matches[1]]);
             $likes = $db->prepare('DELETE FROM sac_event_likes WHERE event_slug = ?');
             $likes->execute(['submitted-' . $matches[1]]);
+            $reference = $db->prepare('DELETE FROM sac_event_references WHERE event_slug = ?');
+            $reference->execute(['submitted-' . $matches[1]]);
             $delete = $db->prepare('DELETE FROM event_listings WHERE id = ? AND owner_user_id = ?');
             $delete->execute([$matches[1], $user['id']]);
             $db->commit();

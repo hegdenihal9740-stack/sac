@@ -1,0 +1,1 @@
+import{r as e}from"./useRouter-DOQT3W4j.js";import{t}from"./utils-B8IKxtV3.js";var n=e();function r({className:e,invert:r=!1,variant:i=`full`}){return(0,n.jsx)(`img`,{src:i===`compact`?`/appthon/appthon-logo-compact.png`:r?`/appthon/appthon-logo-light.png`:`/appthon/appthon-logo.png`,alt:`Appthon`,width:1757,height:389,className:t(`h-10 w-auto`,e)})}export{r as t};

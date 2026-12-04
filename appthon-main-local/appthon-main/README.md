@@ -7,7 +7,7 @@ npm install
 npm run dev
 ```
 
-Run `npm run build` to create the production build, or `npm test` to run tests.
+Run `npm run build` to create this site's production build, or `npm test` to run tests. For the combined static `dist` export, build from the workspace root; Appthon's static files are placed under `dist/appthon/`. Server-backed features require the shared PHP API and are not included in the static export.
 
 ## Local development with XAMPP
 

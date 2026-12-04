@@ -1,7 +1,14 @@
-CREATE DATABASE IF NOT EXISTS sac_suite
-    CHARACTER SET utf8mb4
-    COLLATE utf8mb4_unicode_ci;
-USE sac_suite;
+/*
+SAC Suite / Appthon database schema
+Updated version: safer legacy ENUM migrations, no redundant judge index,
+and event-reference foreign keys for saved events, likes, and bookings.
+Target: MySQL 8.0+ / compatible MariaDB versions.
+IMPORTANT: Back up an existing database before running this script.
+Existing orphan event_slug values must be corrected before adding the
+event foreign keys if you are applying this to an existing installation.
+*/
+
+-- Select the target database (sac_suite) before importing this schema.
 
 CREATE TABLE IF NOT EXISTS users (
     id CHAR(36) PRIMARY KEY,
@@ -75,6 +82,17 @@ INSERT IGNORE INTO sac_events (slug, name, category, city, state, venue, price, 
 ('delhi-open-art-market', 'Delhi Open Art Market', 'Arts', 'Delhi', 'Delhi', 'Sunder Nursery', 149, 'published'),
 ('national-skate-jam', 'National Skate Jam', 'Sports', 'Bengaluru', 'Karnataka', 'Skate Park Indiranagar', 99, 'published');
 
+CREATE TABLE IF NOT EXISTS sac_event_references (
+    event_slug VARCHAR(120) NOT NULL PRIMARY KEY,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+) ENGINE=InnoDB;
+
+INSERT IGNORE INTO sac_event_references (event_slug)
+    SELECT slug FROM sac_events;
+
+INSERT IGNORE INTO sac_event_references (event_slug)
+    SELECT CONCAT('submitted-', id) FROM event_listings;
+
 CREATE TABLE IF NOT EXISTS community_profiles (
     user_id CHAR(36) PRIMARY KEY,
     username VARCHAR(40) NOT NULL UNIQUE,
@@ -90,7 +108,8 @@ CREATE TABLE IF NOT EXISTS sac_saved_events (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, event_slug),
     INDEX sac_saved_event_slug_idx (event_slug),
-    CONSTRAINT sac_saved_user_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    CONSTRAINT sac_saved_user_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT sac_saved_event_reference_fk FOREIGN KEY (event_slug) REFERENCES sac_event_references(event_slug) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS sac_event_likes (
@@ -99,7 +118,8 @@ CREATE TABLE IF NOT EXISTS sac_event_likes (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (user_id, event_slug),
     INDEX sac_event_likes_slug_idx (event_slug),
-    CONSTRAINT sac_event_likes_user_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    CONSTRAINT sac_event_likes_user_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT sac_event_likes_reference_fk FOREIGN KEY (event_slug) REFERENCES sac_event_references(event_slug) ON DELETE CASCADE
 ) ENGINE=InnoDB;
 
 CREATE TABLE IF NOT EXISTS sac_follows (
@@ -122,8 +142,36 @@ CREATE TABLE IF NOT EXISTS sac_bookings (
     status ENUM('pending', 'confirmed', 'cancelled') NOT NULL DEFAULT 'pending',
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     INDEX sac_bookings_user_idx (user_id, created_at),
-    CONSTRAINT sac_bookings_user_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+    CONSTRAINT sac_bookings_user_fk FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    CONSTRAINT sac_bookings_event_reference_fk FOREIGN KEY (event_slug) REFERENCES sac_event_references(event_slug) ON DELETE RESTRICT
 ) ENGINE=InnoDB;
+
+SET @schema_ddl = IF(
+    EXISTS(SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'sac_saved_event_reference_fk'),
+    'SELECT 1',
+    'ALTER TABLE sac_saved_events ADD CONSTRAINT sac_saved_event_reference_fk FOREIGN KEY (event_slug) REFERENCES sac_event_references(event_slug) ON DELETE CASCADE'
+);
+PREPARE schema_stmt FROM @schema_ddl;
+EXECUTE schema_stmt;
+DEALLOCATE PREPARE schema_stmt;
+
+SET @schema_ddl = IF(
+    EXISTS(SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'sac_event_likes_reference_fk'),
+    'SELECT 1',
+    'ALTER TABLE sac_event_likes ADD CONSTRAINT sac_event_likes_reference_fk FOREIGN KEY (event_slug) REFERENCES sac_event_references(event_slug) ON DELETE CASCADE'
+);
+PREPARE schema_stmt FROM @schema_ddl;
+EXECUTE schema_stmt;
+DEALLOCATE PREPARE schema_stmt;
+
+SET @schema_ddl = IF(
+    EXISTS(SELECT 1 FROM information_schema.REFERENTIAL_CONSTRAINTS WHERE CONSTRAINT_SCHEMA = DATABASE() AND CONSTRAINT_NAME = 'sac_bookings_event_reference_fk'),
+    'SELECT 1',
+    'ALTER TABLE sac_bookings ADD CONSTRAINT sac_bookings_event_reference_fk FOREIGN KEY (event_slug) REFERENCES sac_event_references(event_slug) ON DELETE RESTRICT'
+);
+PREPARE schema_stmt FROM @schema_ddl;
+EXECUTE schema_stmt;
+DEALLOCATE PREPARE schema_stmt;
 
 CREATE TABLE IF NOT EXISTS media_files (
     id CHAR(36) PRIMARY KEY,
@@ -377,11 +425,27 @@ PREPARE schema_stmt FROM @schema_ddl;
 EXECUTE schema_stmt;
 DEALLOCATE PREPARE schema_stmt;
 
-SET @schema_ddl = IF(
-    EXISTS(SELECT 1 FROM information_schema.STATISTICS WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'appthon_judges' AND INDEX_NAME = 'appthon_judge_user_uq'),
-    'SELECT 1',
-    'ALTER TABLE appthon_judges ADD UNIQUE KEY appthon_judge_user_uq (user_id)'
-);
+SET @schema_ddl = CASE
+    WHEN EXISTS(
+        SELECT 1 FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'appthon_judges'
+          AND INDEX_NAME = 'appthon_judge_user_uq'
+    ) AND EXISTS(
+        SELECT 1 FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'appthon_judges'
+          AND INDEX_NAME <> 'appthon_judge_user_uq' AND NON_UNIQUE = 0
+        GROUP BY INDEX_NAME
+        HAVING COUNT(*) = 1 AND MAX(COLUMN_NAME) = 'user_id'
+    ) THEN 'ALTER TABLE appthon_judges DROP INDEX appthon_judge_user_uq'
+    WHEN EXISTS(
+        SELECT 1 FROM information_schema.STATISTICS
+        WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'appthon_judges'
+          AND NON_UNIQUE = 0
+        GROUP BY INDEX_NAME
+        HAVING COUNT(*) = 1 AND MAX(COLUMN_NAME) = 'user_id'
+    ) THEN 'SELECT 1'
+    ELSE 'ALTER TABLE appthon_judges ADD UNIQUE KEY appthon_judge_user_uq (user_id)'
+END;
 PREPARE schema_stmt FROM @schema_ddl;
 EXECUTE schema_stmt;
 DEALLOCATE PREPARE schema_stmt;

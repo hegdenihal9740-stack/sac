@@ -4,6 +4,13 @@ import { announcementsQuery } from "@/lib/public-data";
 
 export function AnnouncementList() {
   const { data } = useSuspenseQuery(announcementsQuery);
+  if (!Array.isArray(data)) {
+    return (
+      <p role="alert" className="rounded-lg border border-destructive/30 bg-card p-6 text-sm text-destructive">
+        Updates are temporarily unavailable because the Appthon API did not return valid announcement data.
+      </p>
+    );
+  }
   if (data.length === 0) {
     return (
       <div className="flex items-start gap-4 rounded-lg border border-dashed border-lavender-deep bg-card p-6">

@@ -1,0 +1,1 @@
+import{t as e}from"./event._slug-B-VhnDXb.js";export{e as notFoundComponent};

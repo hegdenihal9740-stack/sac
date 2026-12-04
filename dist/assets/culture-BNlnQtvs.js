@@ -1,0 +1,1 @@
+import{r as e}from"./useRouter-jReI_Skg.js";import{t}from"./CategoryPage-DJIp452c.js";var n=e(),r=()=>(0,n.jsx)(t,{cat:[`Culture`,`Festivals`],title:`Culture`,text:`Traditions, heritage and cultural experiences near you.`});export{r as component};

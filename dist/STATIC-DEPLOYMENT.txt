@@ -1,0 +1,7 @@
+Static SAC + Appthon build.
+SAC starts at / and Appthon starts at /appthon/.
+The PHP/MySQL API is not included in this folder.
+Configure the host to route /api/* to the shared PHP API.
+Configure history fallbacks to /index.html and /appthon/index.html.
+Login, registration, submissions, admin actions, and live data need the API.
+The Appthon server functions are not available in a static-only deployment.
